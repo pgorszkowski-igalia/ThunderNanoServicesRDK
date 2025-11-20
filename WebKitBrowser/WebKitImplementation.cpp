@@ -2550,7 +2550,9 @@ static GSourceFuncs _handlerIntervention =
                             ASSERT(object->_URL == kBlankURL);
                         }
 #ifdef WEBKIT_GLIB_API
-                        webkit_web_view_suspend(object->_view);
+                        webkit_web_view_blur_plc(object->_view);
+                        webkit_web_view_hide_plc(object->_view);
+                        webkit_web_view_freeze_plc(object->_view, nullptr, nullptr, nullptr);
 #else
                         WKViewSetViewState(object->_view, (object->_hidden ? 0 : kWKViewStateIsVisible));
 #endif
@@ -2565,6 +2567,14 @@ static GSourceFuncs _handlerIntervention =
                     this);
             }
         }
+        static void Resume_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_resume_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            if (success) {
+                webkit_web_view_show_plc(WEBKIT_WEB_VIEW(object));
+                webkit_web_view_focus_plc(WEBKIT_WEB_VIEW(object));
+            }
+        }
         void Resume()
         {
             if (_context == nullptr) {
@@ -2577,7 +2587,7 @@ static GSourceFuncs _handlerIntervention =
                     [](gpointer customdata) -> gboolean {
                         WebKitImplementation* object = static_cast<WebKitImplementation*>(customdata);
 #ifdef WEBKIT_GLIB_API
-                        webkit_web_view_resume(object->_view);
+                        webkit_web_view_resume_plc(object->_view, nullptr, (GAsyncReadyCallback) WebKitImplementation::Resume_Callback, nullptr);
 #else
                         WKViewSetViewState(object->_view, (object->_hidden ? 0 : kWKViewStateIsVisible) | kWKViewStateIsInWindow);
 #endif
