@@ -581,6 +581,7 @@ static GSourceFuncs _handlerIntervention =
                 , ContentFilter()
                 , LoggingTarget()
                 , WebAudioEnabled(false)
+                , PageLifecycleEnabled(false)
             {
                 Add(_T("useragent"), &UserAgent);
                 Add(_T("url"), &URL);
@@ -648,6 +649,7 @@ static GSourceFuncs _handlerIntervention =
                 Add(_T("contentfilter"), &ContentFilter);
                 Add(_T("loggingtarget"), &LoggingTarget);
                 Add(_T("webaudio"), &WebAudioEnabled);
+                Add(_T("pagelifecycle"), &PageLifecycleEnabled);
             }
             ~Config()
             {
@@ -720,6 +722,7 @@ static GSourceFuncs _handlerIntervention =
             Core::JSON::String ContentFilter;
             Core::JSON::String LoggingTarget;
             Core::JSON::Boolean WebAudioEnabled;
+            Core::JSON::Boolean PageLifecycleEnabled;
         };
 
         class HangDetector
@@ -2533,6 +2536,27 @@ static GSourceFuncs _handlerIntervention =
                     this);
             }
         }
+        static void Suspend_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_freeze_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            g_print("Freeze operation %s\n", success ? "succeeded" : "failed");
+        }
+        static void Hide_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_hide_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            if (success) {
+                webkit_web_view_freeze_plc(WEBKIT_WEB_VIEW(object), (GAsyncReadyCallback) WebKitImplementation::Suspend_Callback, nullptr);
+            }
+            g_print("Hide operation %s\n", success ? "succeeded" : "failed");
+        }
+        static void Blur_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_blur_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            if (success) {
+                webkit_web_view_hide_plc(WEBKIT_WEB_VIEW(object), (GAsyncReadyCallback) WebKitImplementation::Hide_Callback, nullptr);
+            }
+            g_print("Blur operation %s\n", success ? "succeeded" : "failed");
+        }
         void Suspend()
         {
             if (_context == nullptr) {
@@ -2550,7 +2574,11 @@ static GSourceFuncs _handlerIntervention =
                             ASSERT(object->_URL == kBlankURL);
                         }
 #ifdef WEBKIT_GLIB_API
-                        webkit_web_view_suspend(object->_view);
+                        WebKitSettings* settings = webkit_web_view_get_settings(object->_view);
+                        if (webkit_settings_get_enable_page_lifecycle(settings))
+                            webkit_web_view_blur_plc(object->_view, (GAsyncReadyCallback) WebKitImplementation::Blur_Callback, nullptr);
+                        else
+                            webkit_web_view_suspend(object->_view);
 #else
                         WKViewSetViewState(object->_view, (object->_hidden ? 0 : kWKViewStateIsVisible));
 #endif
@@ -2565,6 +2593,27 @@ static GSourceFuncs _handlerIntervention =
                     this);
             }
         }
+        static void Focus_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_focus_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            g_print("Focus operation %s\n", success ? "succeeded" : "failed");
+        }
+        static void Show_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_show_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            if (success) {
+                webkit_web_view_focus_plc(WEBKIT_WEB_VIEW(object), (GAsyncReadyCallback) WebKitImplementation::Focus_Callback, nullptr);
+            }
+            g_print("Show operation %s\n", success ? "succeeded" : "failed");
+        }
+        static void Resume_Callback(GObject* object, GAsyncResult* result, gpointer user_data)
+        {
+            bool success = webkit_web_view_resume_plc_finish(WEBKIT_WEB_VIEW(object), result, NULL);
+            if (success) {
+                webkit_web_view_show_plc(WEBKIT_WEB_VIEW(object), (GAsyncReadyCallback) WebKitImplementation::Show_Callback, nullptr);
+            }
+            g_print("Resume operation %s\n", success ? "succeeded" : "failed");
+        }
         void Resume()
         {
             if (_context == nullptr) {
@@ -2577,7 +2626,11 @@ static GSourceFuncs _handlerIntervention =
                     [](gpointer customdata) -> gboolean {
                         WebKitImplementation* object = static_cast<WebKitImplementation*>(customdata);
 #ifdef WEBKIT_GLIB_API
-                        webkit_web_view_resume(object->_view);
+                        WebKitSettings* settings = webkit_web_view_get_settings(object->_view);
+                        if (webkit_settings_get_enable_page_lifecycle(settings))
+                            webkit_web_view_resume_plc(object->_view, (GAsyncReadyCallback) WebKitImplementation::Resume_Callback, nullptr);
+                        else
+                            webkit_web_view_resume(object->_view);
 #else
                         WKViewSetViewState(object->_view, (object->_hidden ? 0 : kWKViewStateIsVisible) | kWKViewStateIsInWindow);
 #endif
@@ -2946,6 +2999,9 @@ static GSourceFuncs _handlerIntervention =
 
             // webaudio support
             webkit_settings_set_enable_webaudio(preferences, _config.WebAudioEnabled.Value());
+
+            // Page Lifecycle API
+            webkit_settings_set_enable_page_lifecycle(preferences, _config.PageLifecycleEnabled.Value());
 
             // Allow mixed content.
             bool enableWebSecurity = _config.Secure.Value();
